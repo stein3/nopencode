@@ -1262,7 +1262,11 @@ export function rekeySessionAgent(oldId: string, newId: string) {
 // ---- per-session variant pick (thinking level) ----
 // Same pattern as sessionAgents/sessionModels: scoped to ONE session, keyed
 // by tab/session id. A missing key = no variant override (engine default).
-// Written ONLY by explicit user picks in the model pickers.
+// A stored EMPTY STRING is an explicit "use the model default": it is not
+// nullish, so `sessionVariant(sid) ?? model.variant` stops there, and every
+// send path omits a falsy variant from the body — i.e. an explicit clear
+// beats a variant carried on the model ref. Written ONLY by explicit user
+// picks in the thinking / model pickers.
 const SESSION_VARIANTS_KEY = 'opencode.sessionVariants'
 const SESSION_VARIANTS_CAP = 200
 
@@ -1303,7 +1307,7 @@ export function setSessionVariant(sid: string, variant: string | undefined) {
   sessionVariants.update((all) => {
     const next: Record<string, string> = {}
     for (const [k, v] of Object.entries(all)) if (k !== sid) next[k] = v
-    if (variant) next[sid] = variant
+    if (variant !== undefined) next[sid] = variant
     const keys = Object.keys(next)
     for (const k of keys.slice(0, Math.max(0, keys.length - SESSION_VARIANTS_CAP))) delete next[k]
     persistSessionVariants(next)
@@ -1481,8 +1485,19 @@ export function recordRecent(m: ModelRef) {
   })
 }
 
-// Variant helpers for the providers cache (fetched once per picker open)
-export type VariantMap = Record<string, { id: string; label: string }[]>
+// Variant helpers for the providers cache (fetched once per picker open).
+// A model's "variants" ARE its selectable thinking levels; `description` is
+// passed through when the engine supplies one (menu hint only), and
+// `isDefault` marks the level the engine itself calls the default — opencode
+// ships a `default` variant id and reports `variant:"default"` when nothing is
+// set, so it is an entry of the ladder, NOT an extra row the client invents.
+export interface VariantInfo {
+  id: string
+  label: string
+  description?: string
+  isDefault?: boolean
+}
+export type VariantMap = Record<string, VariantInfo[]>
 export function extractVariants(providers: { id: string; models?: Record<string, any> }[]): VariantMap {
   const out: VariantMap = {}
   for (const p of providers) {
@@ -1491,12 +1506,24 @@ export function extractVariants(providers: { id: string; models?: Record<string,
       if (variants && typeof variants === 'object') {
         const list = Object.keys(variants)
           .filter((v) => !variants[v]?.disabled)
-          .map((v) => ({ id: v, label: v }))
+          .map((v) => ({
+            id: v,
+            label: typeof variants[v]?.label === 'string' ? variants[v].label : v,
+            ...(typeof variants[v]?.description === 'string' ? { description: variants[v].description } : {}),
+            ...(variants[v]?.default === true || v === 'default' ? { isDefault: true } : {}),
+          }))
         if (list.length) out[`${p.id}/${mid}`] = list
       }
     }
   }
   return out
+}
+
+// Is this thinking level still valid for this model? A pick made against one
+// model must not leak to another that never offered it.
+export function variantValidFor(map: VariantMap, key: string, variant: string | undefined): boolean {
+  if (!variant) return true
+  return !!map[key]?.some((v) => v.id === variant)
 }
 
 export function clearRecentModels() {

@@ -25,6 +25,9 @@
   $: value = eff ? `${eff.providerID}/${eff.modelID}` : ''
   $: modelKey = eff ? `${eff.providerID}/${eff.modelID}` : ''
   $: variants = modelKey ? variantMap[modelKey] ?? [] : []
+
+  $: defaultEntry = variants.find((v) => v.isDefault)
+  $: levels = variants.filter((v) => !v.isDefault)
   $: variantValue = eff?.variant ?? ''
 
   function save(ref: { providerID: string; modelID: string; variant?: string }) {
@@ -74,13 +77,13 @@
       {/each}
     </select>
   </label>
-  {#if variants.length}
+  {#if levels.length}
     <label class="msel varsel" title="Thinking level">
       <span class="lbl">think</span>
       <!-- svelte-ignore a11y-no-onchange -->
       <select value={variantValue} on:change={changeVariant}>
-        <option value="">default</option>
-        {#each variants as v (v.id)}
+        <option value="">{defaultEntry ? defaultEntry.label : 'default'}</option>
+        {#each levels as v (v.id)}
           <option value={v.id}>{v.label}</option>
         {/each}
       </select>

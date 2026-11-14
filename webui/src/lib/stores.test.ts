@@ -45,6 +45,10 @@ const {
   compactionStates,
   clearCompactionState,
   syncCompactionFromStatus,
+  extractVariants,
+  variantValidFor,
+  sessionVariant,
+  setSessionVariant,
 } = await import('./stores.ts')
 
 // The drawer and Info share the right edge (one at a time), so opening the
@@ -221,8 +225,9 @@ test('the dismissal is persisted, so a reload does not resurrect the alert', () 
   // which is what a fresh page load re-reads instead of re-showing the box
   const carried = [...mem.values()].some((v) => v.includes(CMP_SID) && v.includes('1700000300000'))
   assert.ok(carried, 'the dismissal (session + record `at`) is written to localStorage')
+})
 
-  // ---- the sidebar row's two live halves -------------------------------------
+// ---- the sidebar row's two live halves -------------------------------------
 // The row shows fresh INPUT + generated OUT (lib/gentokens.ts sessTok), so the
 // overlay must carry BOTH sums and both must stay `complete`-gated: a truncated
 // page would under-count and clobber the snapshot the row fell back to.
@@ -242,4 +247,58 @@ test('a PARTIAL page emits neither token sum', () => {
   const msgs = [{ info: { id: 'a1', role: 'assistant', tokens: { input: 1000, output: 120 } } }]
   assert.equal('generated' in metricsFromMessages(msgs, false), false)
   assert.equal('prompt' in metricsFromMessages(msgs, false), false)
+})
+
+// ---- thinking levels (model "variants") ------------------------------------
+// The composer's thinking picker is keyed by `provider/model`, so the map, the
+// cross-model validity check and the store's "explicit default" tombstone are
+// the whole contract; the component is DOM glue around them.
+test('extractVariants keeps thinking levels, drops disabled ones, keeps descriptions', () => {
+  const map = extractVariants([
+    {
+      id: 'acme',
+      models: {
+        'r1': { variants: { low: { label: 'Low' }, high: {}, off: { disabled: true } } },
+        'plain': {},
+        'all-off': { variants: { off: { disabled: true } } },
+        'r2': { variants: { high: { description: ' deepest ' } } },
+        // what the opencode engine actually ships: a `default` entry of the ladder
+        'r3': { variants: { default: {}, low: { default: true } } },
+      },
+    },
+  ] as any)
+  assert.deepEqual(Object.keys(map), ['acme/r1', 'acme/r2', 'acme/r3'], 'only models with a usable level appear')
+  assert.deepEqual(
+    map['acme/r1'],
+    [{ id: 'low', label: 'Low' }, { id: 'high', label: 'high' }],
+    'disabled dropped; a level without a label falls back to its id',
+  )
+  assert.deepEqual(map['acme/r2'], [{ id: 'high', label: 'high', description: ' deepest ' }])
+  assert.deepEqual(
+    map['acme/r3'],
+    [{ id: 'default', label: 'default', isDefault: true }, { id: 'low', label: 'low', isDefault: true }],
+    'the id `default` and a record marked default:true are both the default ENTRY (no synthetic row)',
+  )
+})
+
+test('variantValidFor lets a level survive only when the new model offers it', () => {
+  const map = { 'a/m1': [{ id: 'high', label: 'high' }] }
+  assert.equal(variantValidFor(map, 'a/m1', 'high'), true)
+  assert.equal(variantValidFor(map, 'a/m2', 'high'), false, 'the new model never offered high')
+  assert.equal(variantValidFor(map, 'a/m2', undefined), true, 'nothing to carry over')
+  assert.equal(variantValidFor(map, 'a/m2', ''), true, 'an explicit default is model-independent')
+})
+
+test('the thinking store distinguishes a clear from never having picked', () => {
+  setSessionVariant('ses_think_a', 'high')
+  assert.equal(sessionVariant('ses_think_a'), 'high')
+  // '' is NOT nullish, so `sessionVariant(sid) ?? model.variant` stops on it:
+  // that is how an explicit "model default" beats a variant on the model ref.
+  setSessionVariant('ses_think_a', '')
+  assert.equal(sessionVariant('ses_think_a'), '')
+  assert.equal('' ?? 'high', '')
+  // undefined drops the key entirely — no override at all (rekey/copy semantics)
+  setSessionVariant('ses_think_b', 'low')
+  setSessionVariant('ses_think_b', undefined)
+  assert.equal(sessionVariant('ses_think_b'), undefined)
 })

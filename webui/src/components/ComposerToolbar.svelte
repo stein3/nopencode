@@ -2,6 +2,7 @@
   import type { Tab } from '../lib/stores'
   import AgentPicker from './AgentPicker.svelte'
   import ComposerModelPicker from './ComposerModelPicker.svelte'
+  import ComposerThinkingPicker from './ComposerThinkingPicker.svelte'
 
   export let tab: Tab
 </script>
@@ -9,6 +10,7 @@
 <div class="toolbar">
   <AgentPicker sid={tab.id} />
   <ComposerModelPicker sid={tab.id} />
+  <ComposerThinkingPicker sid={tab.id} />
 </div>
 
 <style>
