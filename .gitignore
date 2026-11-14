@@ -1,8 +1,12 @@
 compose.override.yaml
 .env
 __pycache__/
-webui/node_modules/
+# Deps and fixtures sometimes arrive as SYMLINKS (worktree verification recipe).
+# A trailing slash is a directory-only pattern, so a symlink at the path slips
+# past it and gets committed as a mode-120000 blob — keep these slash-free.
+webui/node_modules
 webui/dist/
 webui/.webtest/
 .webtest/
-e2e/fixtures/
+e2e/fixtures
+e2e/node_modules
