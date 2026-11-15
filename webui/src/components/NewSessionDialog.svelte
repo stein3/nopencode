@@ -7,6 +7,9 @@
   // mounted when the backend answered /oc/workspaces — opencode engines 404
   // it and App keeps the old one-click new-chat behavior.
   //
+  // Keys: ↵ starts the session with the typed path, Tab (or a click) accepts a
+  // highlighted suggestion and keeps drilling, esc cancels.
+  //
   // `open` is owned by the parent: the child never assigns it (Svelte 4 prop
   // writes don't propagate), every exit path reports through onDone instead —
   // with the cwd on a start, without one on cancel.
@@ -92,7 +95,7 @@
     const it = items[i]
     if (!it) return
     value = it.path + '/' // accepting a dir keeps drilling, does not close
-    active = -1 // highlight is consumed — the next ↵ starts the session
+    active = -1 // highlight is consumed — the next Tab starts from the top
     focusInput()
     suggest()
   }
@@ -145,9 +148,10 @@
     }
     if (e.key === 'Enter') {
       e.preventDefault()
-      // a highlighted row means "keep browsing", otherwise start the session
-      if (active >= 0) accept(active)
-      else submit()
+      // ↵ ALWAYS starts the session with what is in the box. Accepting a
+      // highlighted row is Tab's job (or a click) — ↵ on a highlighted row used
+      // to only drill down, so starting the session you had typed took two ↵.
+      submit()
     }
   }
 
@@ -213,7 +217,7 @@
         {/if}
       </div>
       <div class="foot">
-        <span class="keys">↵ start · esc cancel</span>
+        <span class="keys">↵ start · tab picks a dir · esc cancel</span>
       </div>
     </div>
   </div>

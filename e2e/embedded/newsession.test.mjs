@@ -1,9 +1,13 @@
 // newsession.test.mjs — embedded fake-engine test for the New session modal.
 //
-// LAYOUT — the start button shares a row with the path input and the type-ahead
-// list flows BELOW that row in normal document flow, so a long list can never
-// cover the button (it used to be position:absolute and the menu ate the button,
-// click included).
+// Two contracts, both born from bug reports:
+//  1. LAYOUT — the start button shares a row with the path input and the
+//     type-ahead list flows BELOW that row in normal document flow, so a long
+//     list can never cover the button (it used to be position:absolute and the
+//     menu ate the button, click included).
+//  2. KEYS — ↵ ALWAYS starts the session with the TYPED value; Tab accepts the
+//     highlighted row. (↵ used to accept a highlighted row instead, so getting
+//     what you had typed took pressing ↵ twice.)
 //
 // Port 8190. Run: node e2e/embedded/newsession.test.mjs
 
@@ -181,6 +185,43 @@ try {
     await page.waitForFunction(() => !document.querySelector('.panel[role="dialog"]'), null, { timeout: 3000 })
     b = await boxes(page)
     check('L6 · esc closes the dialog without opening a tab', b.tabs === 0, `${b.tabs} tabs`)
+
+    // ---- PASS 2: ↵ always submits, with the typed value --------------------
+    await openDialog(page)
+    await page.keyboard.press('ArrowDown')
+    const activeRow = await page.evaluate(() => document.querySelectorAll('.acrow.active').length)
+    check('K0 · ArrowDown highlights a row', activeRow === 1, `${activeRow} .acrow.active`)
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(() => !document.querySelector('.panel[role="dialog"]'), null, { timeout: 3000 }).catch(() => {})
+    b = await boxes(page)
+    check('K1 · ↵ on a highlighted row STARTS the session', b.tabs === 1, `${b.tabs} tabs, dialog ${b.tabs === 0 ? 'still open' : 'closed'}`)
+    check('K2 · ↵ submits the TYPED value, not the highlighted row', b.last === '/workspace/', `piws.last=${JSON.stringify(b.last)}`)
+    check('K3 · the new tab carries the typed workspace', b.wsLabels.includes('workspace'), `tab .ws = ${JSON.stringify(b.wsLabels)}`)
+
+    // ---- PASS 3: Tab still accepts the highlighted row ---------------------
+    await openDialog(page)
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Tab')
+    await sleep(250) // accept() re-runs suggest() for the accepted dir
+    const afterTab = await page.locator('#ws-cwd').inputValue()
+    const stillOpen = await page.locator('.panel[role="dialog"]').count()
+    check('K4 · Tab accepts the row and keeps drilling (dialog stays open)', afterTab === '/workspace/alpha/' && stillOpen === 1, `value=${JSON.stringify(afterTab)} open=${stillOpen}`)
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(() => !document.querySelector('.panel[role="dialog"]'), null, { timeout: 3000 }).catch(() => {})
+    b = await boxes(page)
+    check('K5 · ↵ after a Tab accept starts with the accepted path', b.last === '/workspace/alpha/', `piws.last=${JSON.stringify(b.last)}`)
+
+    // ---- PASS 4: a real click on the button, list open ---------------------
+    await openDialog(page)
+    b = await boxes(page)
+    check('K6 · list is open again for the click test', b.rows.length >= 3, `${b.rows.length} rows`)
+    let clicked = true
+    try {
+      await page.locator('.panel[role="dialog"] .go').click({ timeout: 3000 })
+    } catch { clicked = false }
+    await page.waitForFunction(() => !document.querySelector('.panel[role="dialog"]'), null, { timeout: 3000 }).catch(() => {})
+    b = await boxes(page)
+    check('K7 · clicking start with the list open closes it and opens a tab', clicked && b.tabs === 3, `clicked=${clicked} tabs=${b.tabs}`)
     await screenshot(page, 'newsession-done')
 
     check('E · no page errors', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '))
