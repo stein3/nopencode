@@ -171,7 +171,7 @@
       <div class="title">New session</div>
       <div class="body">
         <label for="ws-cwd">Workspace directory</label>
-        <div class="fieldwrap">
+        <div class="fieldrow">
           <!-- svelte-ignore a11y-autofocus -->
           <input
             id="ws-cwd"
@@ -182,25 +182,28 @@
             spellcheck="false"
             autocomplete="off"
           />
-          {#if items.length}
-            <div class="ac" role="listbox">
-              {#each items as it, i (it.path)}
-                <button
-                  type="button"
-                  class="acrow"
-                  class:active={i === active}
-                  role="option"
-                  aria-selected={i === active}
-                  on:mousedown|preventDefault={() => accept(i)}
-                  on:mouseenter={() => (active = i)}
-                >
-                  <span class="acname">{it.name}</span>
-                  <span class="acpath">{it.path}</span>
-                </button>
-              {/each}
-            </div>
-          {/if}
+          <button class="go" on:click={submit} disabled={!value.trim()}>start</button>
         </div>
+        {#if items.length}
+          <!-- in flow, BELOW the row: an absolutely positioned list used to
+               float over the footer and ate the start button (click included) -->
+          <div class="ac" role="listbox">
+            {#each items as it, i (it.path)}
+              <button
+                type="button"
+                class="acrow"
+                class:active={i === active}
+                role="option"
+                aria-selected={i === active}
+                on:mousedown|preventDefault={() => accept(i)}
+                on:mouseenter={() => (active = i)}
+              >
+                <span class="acname">{it.name}</span>
+                <span class="acpath">{it.path}</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
         {#if chips.length}
           <div class="chips">
             {#each chips as c (c.path)}
@@ -211,7 +214,6 @@
       </div>
       <div class="foot">
         <span class="keys">↵ start · esc cancel</span>
-        <button class="go" on:click={submit} disabled={!value.trim()}>start</button>
       </div>
     </div>
   </div>
@@ -227,6 +229,9 @@
     justify-content: center;
     align-items: flex-start;
     padding-top: 14vh;
+    /* the type-ahead list is in flow now, so a full one grows the panel and a
+       short viewport must be able to scroll it into view */
+    overflow-y: auto;
   }
   .panel {
     width: min(540px, 94vw);
@@ -259,10 +264,16 @@
     text-transform: uppercase;
     letter-spacing: 0.05em;
   }
-  .fieldwrap {
-    position: relative;
+  /* the start button lives on the input's row, so the type-ahead list below
+     * can never cover it (it used to be position:absolute over the footer) */
+  .fieldrow {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
   }
   input {
+    flex: 1 1 auto;
+    min-width: 0;
     width: 100%;
     box-sizing: border-box;
     background: var(--bg);
@@ -278,16 +289,11 @@
     border-color: var(--accent);
   }
   .ac {
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: calc(100% + 4px);
     background: var(--bg-panel);
     border: 1px solid var(--border);
     border-radius: 6px;
     max-height: 240px;
     overflow-y: auto;
-    z-index: 5;
     box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
   }
   .acrow {
@@ -354,6 +360,7 @@
     user-select: none;
   }
   .go {
+    flex: 0 0 auto;
     background: var(--accent);
     color: var(--bg-panel);
     border: none;
