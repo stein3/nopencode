@@ -1,7 +1,12 @@
 // Image reads (read tool on a picture file): fetch bytes through the engine
 // /file/content proxy and expose them as data URLs for <img> thumbnails.
-// Cached by path — transcripts re-render constantly while streaming, and the
-// same screenshot is often read several times across tabs.
+//
+// The cache absorbs the re-render burst, not the session: an entry is reusable
+// while its fetch is in flight and for BURST_MS after it lands. Previews sit on
+// files that get written over themselves, so a success cached for the whole
+// session served the first screenshot forever (same reason lib/scad.ts keys the
+// STL by source). Fetches are no-store — the proxy sends no validator, so the
+// browser HTTP cache is a second place a stale file can come from.
 //
 // Engine response shapes (verified v1.18.18): raster images →
 // {type:'binary', content:<base64>}; svg → {type:'text', content:<raw>};
@@ -28,7 +33,7 @@ function load(path: string): Promise<string> {
   const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase()
   const mime = MIME[ext]
   if (!mime) return Promise.reject(new Error(`not an image: ${path}`))
-  return fetch(`/oc/file/content?path=${encodeURIComponent(path)}`)
+  return fetch(`/oc/file/content?path=${encodeURIComponent(path)}`, { cache: 'no-store' })
     .then((r) => {
       if (!r.ok) throw new Error(`${r.status}`)
       return r.json()
@@ -41,22 +46,36 @@ function load(path: string): Promise<string> {
     })
 }
 
-const cache = new Map<string, Promise<string>>()
+interface Entry {
+  p: Promise<string>
+  settled: boolean
+  /** burst clock: fetch time, then settle time */
+  at: number
+}
+
+const cache = new Map<string, Entry>()
 const CACHE_CAP = 60
+const BURST_MS = 1500
 
 export function imageDataUrl(path: string): Promise<string> {
-  let p = cache.get(path)
-  if (!p) {
-    p = load(path)
-    // failures must not poison the cache forever (the file may exist later);
-    // successes stay for the whole session
-    p.catch(() => cache.delete(path))
-    cache.set(path, p)
-    while (cache.size > CACHE_CAP) {
-      const oldest = cache.keys().next().value as string | undefined
-      if (!oldest || oldest === path) break
-      cache.delete(oldest)
-    }
+  const hit = cache.get(path)
+  if (hit && (!hit.settled || Date.now() - hit.at < BURST_MS)) return hit.p
+  const e: Entry = { p: load(path), settled: false, at: Date.now() }
+  // a failure must not wait out a window (the file may exist later)
+  e.p.then(
+    () => {
+      e.settled = true
+      e.at = Date.now()
+    },
+    () => {
+      if (cache.get(path) === e) cache.delete(path)
+    },
+  )
+  cache.set(path, e)
+  while (cache.size > CACHE_CAP) {
+    const oldest = cache.keys().next().value as string | undefined
+    if (!oldest || oldest === path) break
+    cache.delete(oldest)
   }
-  return p
+  return e.p
 }

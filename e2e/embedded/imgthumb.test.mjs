@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import zlib from 'node:zlib';
 import { DIST, E2E_DIR, launchBrowser, screenshot, sleep, poll } from '../helpers/setup.mjs';
 
 // Verifies image-read thumbnails + full-size lightbox (fully mocked payloads):
@@ -9,18 +10,59 @@ import { DIST, E2E_DIR, launchBrowser, screenshot, sleep, poll } from '../helper
 //  3. Esc closes the lightbox
 //  4. read of a MISSING image → no thumbnail rendered
 //  5. read of a NON-image file → no thumbnail rendered
+//  6. re-read of an OVERWRITTEN image path shows the new bytes, not the cached
+//     first screenshot
 
 const PORT = 8181;
 const BASE = `http://127.0.0.1:${PORT}`;
 const SID = 'ses_imgthumb';
+const SID2 = 'ses_imgthumb_b';
 const PNG_PATH = '/workspace/shot.png';
 const MISSING_IMG = '/workspace/gone.png';
 const TXT_PATH = '/workspace/notes.md';
 
 const PNG_B64 = fs.readFileSync(path.join(E2E_DIR, 'rename-dialog.png')).toString('base64');
+// v2 = same path, different bytes. Built here because e2e/rename-dialog.png is
+// a 66-byte 1x1 PNG and no other repo PNG is small enough to inline.
+function tinyPng(width, rgb) {
+  const crcTable = [];
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crcTable.push(c >>> 0);
+  }
+  const crc = (buf) => {
+    let c = 0xffffffff;
+    for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const sum = Buffer.alloc(4);
+    sum.writeUInt32BE(crc(Buffer.concat([Buffer.from(type), data])));
+    return Buffer.concat([len, Buffer.from(type), data, sum]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(1, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // color type RGB
+  const raw = Buffer.alloc(1 + width * 3); // one scanline, filter byte 0
+  for (let x = 0; x < width; x++) raw.set(rgb, 1 + x * 3);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]).toString('base64');
+}
+const PNG_V2_B64 = tinyPng(2, [255, 0, 0]);
+if (PNG_V2_B64 === PNG_B64) throw new Error('the two PNG fixtures must differ');
 
 const results = [];
 let pageErrors = [];
+let pngReads = 0;
 
 function check(c, name, pass, note = '') {
   results.push({ c, name, pass: !!pass, note });
@@ -98,6 +140,13 @@ const MSGS = [
   },
 ];
 
+const MSGS_B = [
+  {
+    info: { id: 'msg_b1', role: 'user', time: { created: 3000 } },
+    parts: [{ id: 'b0', type: 'text', text: 'other session' }],
+  },
+];
+
 const browser = await launchBrowser();
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 page.on('pageerror', (e) => pageErrors.push(e.message));
@@ -108,11 +157,16 @@ async function handle(route) {
   const m = req.method();
   const json = (b) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(b) });
   if (m === 'GET' && p === `/oc/session/${SID}/message`) return json(MSGS);
+  if (m === 'GET' && p === `/oc/session/${SID2}/message`) return json(MSGS_B);
   if (m === 'GET' && p === `/oc/session/${SID}`) return json({ id: SID, title: 'mock', revert: null });
+  if (m === 'GET' && p === `/oc/session/${SID2}`) return json({ id: SID2, title: 'mock b', revert: null });
   if (m === 'GET' && p === '/oc/file/content') {
     const q = new URL(req.url()).searchParams.get('path') ?? '';
     // mirror engine shapes: raster → binary/base64, anything else → empty text
-    if (q === PNG_PATH) return json({ type: 'binary', content: PNG_B64 });
+    if (q === PNG_PATH) {
+      pngReads++;
+      return json({ type: 'binary', content: pngReads === 1 ? PNG_B64 : PNG_V2_B64 });
+    }
     return json({ type: 'text', content: '' });
   }
   if (p === '/oc/session/status') return json({});
@@ -120,7 +174,10 @@ async function handle(route) {
     return json({ providers: [{ id: 'opencode', models: { 'x-preview-f-free': { id: 'x-preview-f-free' } } }] });
   if (p === '/oc/command' || p === '/oc/permission' || p === '/oc/question' || p === '/oc/skill') return json([]);
   if (p === '/api/history/sessions')
-    return json([{ id: SID, title: 'imgthumb render mock', created: 1, updated: 9, message_count: MSGS.length, cost: 0 }]);
+    return json([
+      { id: SID, title: 'imgthumb render mock', created: 1, updated: 9, message_count: MSGS.length, cost: 0 },
+      { id: SID2, title: 'other session mock', created: 2, updated: 8, message_count: MSGS_B.length, cost: 0 },
+    ]);
   if (p === `/api/history/session/${SID}/errors`) return json([]);
   if (p === '/oc/event') return route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' });
   return route.fallback();
@@ -139,6 +196,7 @@ try {
   await thumb.waitFor({ timeout: 8000 });
   const src = await thumb.getAttribute('src');
   check('T', 'thumbnail data:image/png src', src?.startsWith('data:image/png;base64,iVBOR') === true, src?.slice(0, 40));
+  check('T', 'first read fetched the file once', pngReads === 1, `fetches: ${pngReads}`);
 
   // 2. click opens the lightbox
   await thumb.click();
@@ -164,6 +222,23 @@ try {
     'missing/non-image reads render none',
   );
   console.log('     toolcards:', await cards.count());
+
+  // 6. leave the session past the burst window and come back — the thumbnail
+  // must show the new bytes, not the first screenshot
+  const other = page.locator('.sidebar button.item', { hasText: 'other session mock' }).first();
+  await other.click();
+  await page.locator('#m-msg_b1').first().waitFor({ timeout: 8000 });
+  await sleep(1800);
+  await page.locator('.sidebar button.item', { hasText: 'imgthumb render mock' }).first().click();
+  const thumb2 = page.locator('#m-msg_a1 .toolcard .imgthumb img').first();
+  await thumb2.waitFor({ timeout: 8000 });
+  const src2 = await thumb2.getAttribute('src');
+  check(
+    'T',
+    're-read of an overwritten image shows the new bytes',
+    src2 === `data:image/png;base64,${PNG_V2_B64}`,
+    `${pngReads} fetches; src ${src2?.slice(0, 34)} (first was ${src?.slice(0, 34)})`,
+  );
 
   await screenshot(page, 'imgthumb');
 } finally {

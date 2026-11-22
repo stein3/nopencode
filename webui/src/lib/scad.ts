@@ -70,7 +70,9 @@ function enqueue(source: string): Promise<ScadResult> {
 }
 
 async function source(path: string): Promise<string> {
-  const r = await fetch(`/oc/file/content?path=${encodeURIComponent(path)}`)
+  // no-store: the proxy sends no validator, so the browser HTTP cache could
+  // answer a re-read of an edited file with the old body
+  const r = await fetch(`/oc/file/content?path=${encodeURIComponent(path)}`, { cache: 'no-store' })
   if (!r.ok) throw new Error(`${r.status}`)
   const d: { content?: string } = await r.json()
   const s = d.content ?? ''
