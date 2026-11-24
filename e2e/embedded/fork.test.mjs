@@ -1,8 +1,9 @@
 // fork.test.mjs — embedded fake-engine test for the session fork button
 //
-// Verifies: fork button visible on user messages; clicking fork creates a new
-// tab with the subset of messages before the clicked one; original session
-// intact; composer prefilled with the forked-from text.
+// Verifies: fork button visible on user AND agent messages; clicking fork
+// creates a new tab with the subset of messages before the clicked one;
+// original session intact; composer prefilled with the forked-from text.
+// Revert stays user-only.
 //
 // Run: node e2e/embedded/fork.test.mjs
 
@@ -39,11 +40,11 @@ function buildSession(title) {
   return sessions[id];
 }
 
-function addMessage(sid, text) {
+function addMessage(sid, text, role = 'user') {
   const id = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const msg = {
     id,
-    role: 'user',
+    role,
     parts: [{ id: `part_${id}`, type: 'text', text }],
     time: { created: Date.now() },
   };
@@ -224,12 +225,12 @@ try {
   await new Promise((r) => server.listen(PORT, '127.0.0.1', r));
   console.log(`fake engine on :${PORT}`);
 
-  // ---- seed the probe session with 3 user messages -------------------------
+  // ---- seed a mixed transcript: user, agent, user, agent, user -------------
   const sess = buildSession(TITLE);
   const mids = [];
   for (let i = 1; i <= 3; i++) {
-    const msg = addMessage(sess.id, `forkprobe message ${i}`);
-    mids.push(msg.id);
+    mids.push(addMessage(sess.id, `forkprobe message ${i}`).id);
+    if (i <= 2) mids.push(addMessage(sess.id, `forkprobe reply ${i}`, 'assistant').id);
   }
   console.log('seeded', sess.id, mids.length, 'messages');
 
@@ -279,6 +280,33 @@ try {
     const origRows = await page.locator('.tabpane:visible .msg.user').count();
     console.log('[4] original tab still has:', origRows, 'user rows (expect 3)');
     check('T', 'source session still has 3 messages', origRows === 3, `got ${origRows}`);
+
+    // ---- agent (assistant-role) row: fork available, revert not ------------
+    const agentRow = page.locator('.tabpane:visible .msg:not(.user)').nth(0);
+    await agentRow.hover();
+    const agentFork = agentRow.locator('button[title^="Fork a new session"]');
+    check('T', 'fork button visible on agent message', await agentFork.isVisible());
+    check('T', 'revert button stays user-only',
+      (await agentRow.locator('button[title^="Revert session"]').count()) === 0);
+
+    const agentId = (await agentRow.getAttribute('id'))?.replace(/^m-/, '');
+    await agentFork.click();
+    await page.waitForTimeout(2000);
+    const agentForkRows = await page.locator('.tabpane:visible .msg.user').count();
+    const agentForkAgentRows = await page.locator('.tabpane:visible .msg:not(.user):not(.empty)').count();
+    const agentPrefill = await page.inputValue('#composer-input:visible');
+    const forked = await page.evaluate(() => fetch('/__state').then((r) => r.json())).then((s) => s.forked.at(-1));
+    console.log('[5] fork from agent message:');
+    console.log('    user rows in new tab:', agentForkRows, '(expect 1 — exclusive semantics)');
+    console.log('    agent rows in new tab:', agentForkAgentRows, '(expect 0)');
+    console.log('    composer prefilled:', JSON.stringify(agentPrefill));
+    console.log('    fork request messageID:', forked?.messageID, '(agent id:', agentId + ')');
+    check('T', 'fork from agent copies only messages before it',
+      agentForkRows === 1 && agentForkAgentRows === 0,
+      `user=${agentForkRows} agent=${agentForkAgentRows}`);
+    check('T', 'fork request uses the agent message id', forked?.messageID === agentId);
+    check('T', 'composer prefilled with agent message text',
+      agentPrefill === 'forkprobe reply 1', JSON.stringify(agentPrefill));
 
     await screenshot(page, 'fork-verify');
   } finally {

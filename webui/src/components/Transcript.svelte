@@ -1197,9 +1197,11 @@
           <span class="acts">
             {#if !tn}
               <button class="act" title="Copy message text" on:click={() => copyMessage(m.id)}>📋</button>
-            {/if}
-            {#if m.role === 'user' && !tn}
-              <button class="act" title="Revert session to before this message" on:click={() => revertTo(m.id)}>↩</button>
+              {#if m.role === 'user'}
+                <button class="act" title="Revert session to before this message" on:click={() => revertTo(m.id)}>↩</button>
+              {/if}
+              <!-- fork is available on agent replies too: the engine copies
+                   everything before the message, whatever its role -->
               <button class="act" title="Fork a new session from before this message" on:click={() => forkFrom(m.id)}>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <circle cx="12" cy="18" r="3" />
