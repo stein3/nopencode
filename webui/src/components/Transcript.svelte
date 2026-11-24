@@ -339,6 +339,11 @@
       if (!stuck && !force) return // wheel-up landed between schedule and run
       const before = scroller.scrollTop
       scroller.scrollTop = scroller.scrollHeight
+      // Re-baseline: the next scroll dispatch must compare against where WE
+      // put the view, not the pre-clamp position. Otherwise a shrink clamp
+      // followed by fast growth reads as a user scroll-up (!nearBottom)
+      // and unsticks auto-follow for the rest of the turn.
+      lastTop = scroller.scrollTop
       if (scroller.scrollTop !== before) suppressRearm = true
     }
     if (force) {
