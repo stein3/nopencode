@@ -44,6 +44,19 @@ function check(c, name, pass, note = '') {
   console.log(`  [${pass ? 'PASS' : 'FAIL'}] ${c} · ${name}${note ? ` — ${note}` : ''}`);
 }
 
+// Real touch events, not synthetic DOM events: the app's edge-swipe handlers
+// listen on window, so only a bubbling browser gesture proves the leak.
+async function touchSwipe(cdp, from, to, steps = 8) {
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] });
+  for (let i = 1; i <= steps; i++) {
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: from.x + ((to.x - from.x) * i) / steps, y: from.y + ((to.y - from.y) * i) / steps }],
+    });
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
 // ---- minimal dist server ---------------------------------------------------
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -268,6 +281,68 @@ try {
   check('V', 'wheel zooms', (await hash()) !== afterOrbit);
 
   await screenshot(page, 'scadview');
+
+  // Mobile: a DPR-3 phone. three.js setSize(..., false) leaves the canvas at
+  // its attribute width (w * dpr), so the 3x backing store becomes a 3x CSS
+  // layout too — the model is clipped and looks off-centre. Also, touches on
+  // the orbit canvas bubble to the window's edge-swipe handler and open Info.
+  const mob = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 3,
+    isMobile: true,
+    hasTouch: true,
+  });
+  mob.on('pageerror', (e) => pageErrors.push(e.message));
+  await mob.route('**/oc/**', handle);
+  await mob.route('**/api/**', handle);
+  await mob.goto(BASE, { waitUntil: 'domcontentloaded', timeout: 20000 });
+  // mobile boots with the sidebar closed
+  await mob.locator('.burger').first().click();
+  await mob.locator('.sidebar button.item', { hasText: 'scadview render mock' }).first().click();
+  // Selecting a session leaves the sidebar open; close it so the transcript
+  // has the full phone width, which is how the viewer is normally used.
+  await mob.locator('.burger').first().click();
+  const mobCanvas = mob.locator('#m-msg_a1 .scadview canvas').first();
+  await mobCanvas.waitFor({ timeout: 60000 });
+  await mobCanvas.scrollIntoViewIfNeeded();
+
+  const size = await mob.evaluate(() => {
+    const c = document.querySelector('#m-msg_a1 .scadview canvas');
+    const host = c.parentElement;
+    const card = host.closest('.scadview');
+    return {
+      dpr: devicePixelRatio,
+      viewport: innerWidth,
+      cssW: c.getBoundingClientRect().width,
+      hostW: host.clientWidth,
+      attrW: c.width,
+      cardRight: card.getBoundingClientRect().right,
+    };
+  });
+  check('M', 'canvas CSS width matches its host at DPR 3', Math.abs(size.cssW - size.hostW) <= 1, JSON.stringify(size));
+  check('M', 'viewer fills the available tool-card width', size.hostW > 240, JSON.stringify(size));
+  check('M', 'viewer fits the mobile viewport', size.cardRight <= size.viewport + 1, JSON.stringify(size));
+  // ScadView caps pixelRatio at 2 to bound memory on phones.
+  check('M', 'HiDPI backing store kept', Math.abs(size.attrW - Math.round(size.hostW * Math.min(size.dpr, 2))) <= 2, JSON.stringify(size));
+  await screenshot(mob, 'scadview-mobile');
+
+  const cdp = await mob.context().newCDPSession(mob);
+  const mbox = (await mobCanvas.boundingBox()) ?? { x: 20, y: 200, width: 340, height: 240 };
+  const sx = size.viewport - 12; // inside the window's 80px right-edge swipe zone
+  const sy = mbox.y + mbox.height / 2;
+  await touchSwipe(cdp, { x: sx, y: sy }, { x: sx - 90, y: sy });
+  await mob.waitForTimeout(200);
+  check('M', 'canvas swipe does not open Info', (await mob.locator('aside.panel').count()) === 0);
+  const lx = 12; // and the mirror gesture from the left edge
+  await touchSwipe(cdp, { x: lx, y: sy }, { x: lx + 90, y: sy });
+  await mob.waitForTimeout(200);
+  check('M', 'canvas swipe does not open the sidebar', (await mob.locator('aside.sidebar').count()) === 0);
+  // The same drag just above the card must still open Info — the gesture is
+  // scoped to the viewer, not switched off for the whole mobile page.
+  const offY = Math.max(2, mbox.y - 20);
+  await touchSwipe(cdp, { x: sx, y: offY }, { x: sx - 90, y: offY });
+  await mob.waitForTimeout(200);
+  check('M', 'off-canvas edge swipe still opens Info', (await mob.locator('aside.panel').count()) === 1, `at y=${offY}`);
 } finally {
   try {
     await browser.close();

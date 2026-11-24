@@ -35,7 +35,10 @@
     if (!renderer || !camera) return
     const w = host.clientWidth || 320
     const h = host.clientHeight || 240
-    renderer.setSize(w, h, false)
+    // updateStyle=true: with false the canvas keeps its device-pixel
+    // attribute size as its CSS size (3x wide on a DPR-3 phone), so the
+    // model is clipped and appears off-centre.
+    renderer.setSize(w, h)
     camera.aspect = w / h
     camera.updateProjectionMatrix()
     render()
@@ -112,7 +115,7 @@
   onMount(() => {
     renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
     renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, 2))
-    renderer.setSize(host.clientWidth || 320, host.clientHeight || 240, false)
+    renderer.setSize(host.clientWidth || 320, host.clientHeight || 240)
     host.appendChild(renderer.domElement)
     scene = new THREE.Scene()
     camera = new THREE.PerspectiveCamera(45, 1, 0.1, 1000)
@@ -136,9 +139,17 @@
     controls.addEventListener('change', render)
     ro = new ResizeObserver(resize)
     ro.observe(host)
+    // OrbitControls owns every touch that starts on the canvas. The window's
+    // edge-swipe handler in App.svelte would otherwise read the same drag as
+    // "open sidebar/info" and slide a panel over the transcript.
+    const swallow = (e: Event) => e.stopPropagation()
+    host.addEventListener('touchstart', swallow, { passive: true })
+    host.addEventListener('touchmove', swallow, { passive: true })
     render()
     return () => {
       ro?.disconnect()
+      host.removeEventListener('touchstart', swallow)
+      host.removeEventListener('touchmove', swallow)
       controls?.removeEventListener('change', render)
       controls?.dispose()
       clearMesh()
