@@ -223,6 +223,42 @@ try {
   );
   console.log('     toolcards:', await cards.count());
 
+  // F. Re-render storm: after the preview cache's 1.5s burst, an unrelated
+  // transcript update must not tear the settled thumbnail down and refetch
+  // it. Missing frames shift every card below the preview and fight the
+  // transcript's stick-to-bottom logic.
+  await sleep(1800);
+  await page.evaluate(() => {
+    window.__thumbWatch = { samples: 0, missing: 0, y: [] };
+    window.__thumbTimer = setInterval(() => {
+      const w = window.__thumbWatch;
+      w.samples++;
+      const img = document.querySelector('#m-msg_a1 .imgthumb');
+      if (!img) w.missing++;
+      else w.y.push(Math.round(img.getBoundingClientRect().y));
+    }, 20);
+  });
+  const beforeY = await page.locator('#m-msg_a1 .toolcard').nth(1).evaluate((el) => el.getBoundingClientRect().y);
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press('Control+p');
+    await page.locator('.panel input').fill('timestamps');
+    await page.keyboard.press('Enter');
+    await sleep(120);
+  }
+  const watch = await page.evaluate(() => {
+    clearInterval(window.__thumbTimer);
+    return window.__thumbWatch;
+  });
+  const afterY = await page.locator('#m-msg_a1 .toolcard').nth(1).evaluate((el) => el.getBoundingClientRect().y);
+  check(
+    'T',
+    're-renders never remove the settled thumbnail',
+    watch.missing === 0,
+    `${watch.missing}/${watch.samples} missing frames`,
+  );
+  check('T', 're-renders do not refetch the image', pngReads === 1, `fetches: ${pngReads}`);
+  check('T', 'following tool card does not jump', Math.abs(afterY - beforeY) <= 1, `y ${beforeY} → ${afterY}`);
+
   // 6. leave the session past the burst window and come back — the thumbnail
   // must show the new bytes, not the first screenshot
   const other = page.locator('.sidebar button.item', { hasText: 'other session mock' }).first();

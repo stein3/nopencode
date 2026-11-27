@@ -4,7 +4,7 @@
   import { oc, hist, isSessionBusy, type OcMessage } from '../lib/api'
   import { refetchNow } from '../lib/sse'
   import { md } from '../lib/markdown'
-  import { isImagePath, imageDataUrl } from '../lib/images'
+  import { isImagePath } from '../lib/images'
   import { extLabel, isImageMime } from '../lib/attachments'
   import { isAborted, roleLabel, taskNoticeOf, copyText } from '../lib/util'
   import { codeCopy } from '../lib/codeCopy'
@@ -17,6 +17,7 @@
   import { retryState, cancelRetry, nextPayloadKind } from '../lib/retries'
   import ModelSelect from './ModelSelect.svelte'
   import QuestionPicker from './QuestionPicker.svelte'
+  import ImageThumb from './ImageThumb.svelte'
 
   export let tab: Tab
   // App wires this to a full-history backfill; only called while tab.partial
@@ -1314,17 +1315,7 @@
                 </div>
               </details>
               {#if imgPath}
-                {#await imageDataUrl(imgPath) then url}
-                  <button
-                    class="imgthumb"
-                    title="{imgPath} — click to view full size"
-                    on:click={() => openLightbox(url, imgPath)}
-                  >
-                    <img src={url} alt={imgPath} loading="lazy" />
-                  </button>
-                {:catch}
-                  <!-- missing/unreadable: the plain tool card says enough -->
-                {/await}
+                <ImageThumb path={imgPath} active={active} />
               {:else if scadPath}
                 <!-- lazy: three.js + the openscad wasm worker are a lazy chunk -->
                 {#await import('./ScadView.svelte') then ScadView}
@@ -2247,29 +2238,6 @@
     font-size: 11px;
     color: var(--fg-dim);
     opacity: 0.75;
-  }
-  /* read-tool image thumbnail — visible without expanding the card; click
-     opens the full-size lightbox */
-  .imgthumb {
-    display: block;
-    margin: 8px 10px;
-    padding: 0;
-    width: min(240px, 100%);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--bg-code);
-    overflow: hidden;
-    cursor: zoom-in;
-  }
-  .imgthumb:hover {
-    border-color: var(--accent);
-  }
-  .imgthumb img {
-    display: block;
-    width: 100%;
-    height: auto;
-    max-height: 220px;
-    object-fit: contain;
   }
   /* user-message attachments (stored file parts): images open the lightbox,
      everything else is a compact filename chip */
