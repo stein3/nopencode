@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import { oc } from '../lib/api'
-  import { selectedModel, recentModels, recordRecent, preferredDefaultModel, sessionModels, sessionSyncedModels, setSessionModel, sessionVariant, setSessionVariant, variantValidFor, modelPickerOpen, extractVariants, type VariantMap } from '../lib/stores'
+  import { selectedModel, recentModels, recordRecent, ensureDefaultModel, sessionModels, sessionSyncedModels, sessionDefaults, setSessionModel, sessionVariant, setSessionVariant, variantValidFor, modelPickerOpen, extractVariants, type VariantMap } from '../lib/stores'
   import type { ModelRef } from '../lib/stores'
 
   // Per-session model pick — scoped to THIS pane's tab/session.
@@ -66,8 +66,9 @@
   }
 
   // The effective model for this session: this device's pick > the engine's
-  // session model (set by any client's last prompt) > the global picker
-  $: effective = $sessionModels[sid] ?? $sessionSyncedModels[sid] ?? $selectedModel
+  // session model (set by any client's last prompt) > the default snapshotted
+  // when this tab opened > the global picker (only if no snapshot exists)
+  $: effective = $sessionModels[sid] ?? $sessionSyncedModels[sid] ?? $sessionDefaults[sid] ?? $selectedModel
 
   const RECENT_LIMIT = 6
 
@@ -126,10 +127,7 @@
   onMount(async () => {
     providers = await oc.providers().catch(() => [])
     variantMap = extractVariants(providers)
-    if (!$selectedModel && providers.length) {
-      const def = preferredDefaultModel(providers)
-      if (def) selectedModel.save(def)
-    }
+    ensureDefaultModel(providers)
   })
 
   // Reactive label — must be a statement, not a template function (frozen-label bug)

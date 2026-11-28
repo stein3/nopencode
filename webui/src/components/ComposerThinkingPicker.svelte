@@ -28,6 +28,7 @@
     selectedModel,
     sessionModels,
     sessionSyncedModels,
+    sessionDefaults,
     setSessionModel,
     sessionVariants,
     setSessionVariant,
@@ -62,7 +63,7 @@
     variantMap = await thinkingLevels()
   })
 
-  $: effective = $sessionModels[sid] ?? $sessionSyncedModels[sid] ?? $selectedModel
+  $: effective = $sessionModels[sid] ?? $sessionSyncedModels[sid] ?? $sessionDefaults[sid] ?? $selectedModel
   $: modelKey = effective ? `${effective.providerID}/${effective.modelID}` : ''
   $: variants = modelKey ? variantMap[modelKey] ?? [] : []
   $: picked = $sessionVariants[sid]

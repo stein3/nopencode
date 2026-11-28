@@ -4,6 +4,9 @@
   import { RECENT_PAGE } from '../lib/sse'
   import {
     selectedModel,
+    sessionModels,
+    sessionSyncedModels,
+    sessionDefaults,
     sessionTodos,
     sessionMetrics,
     sessionKidMap,
@@ -159,22 +162,19 @@
     }, 30000)
     return () => { clearInterval(iv); clearTimeout(linkedDirtyTimer) }
   })
-  $: limit = getContextLimit($selectedModel)
-
-  function getContextLimit(m: { providerID?: string; modelID?: string } | null): number {
-    // providers fetched lazily via store subscription below; kept simple here
-    return cachedLimit(m)
-  }
-
-  let provCache: any[] | null = null
+  // The limit describes the ACTIVE session's model, not the global default:
+  // spelling out the chain keeps every store visible to Svelte's reactivity.
+  $: sid = tab?.id ?? ''
+  $: effModel = $sessionModels[sid] ?? $sessionSyncedModels[sid] ?? $sessionDefaults[sid] ?? $selectedModel
+  let provs: any[] = []
   async function ensureProv() {
-    if (!provCache) provCache = await oc.providers().catch(() => [])
+    if (!provs.length) provs = await oc.providers().catch(() => [])
   }
-  function cachedLimit(m: any): number {
-    if (!m || !provCache) return 0
-    return provCache.find((p: any) => p.id === m.providerID)?.models?.[m.modelID]?.limit?.context ?? 0
-  }
-  ensureProv().then(() => (limit = cachedLimit($selectedModel)))
+  void ensureProv()
+  $: limit = (() => {
+    if (!effModel) return 0
+    return provs.find((p: any) => p.id === effModel.providerID)?.models?.[effModel.modelID]?.limit?.context ?? 0
+  })()
 
   // live tallies stream in via SSE (message.updated → sessionMetrics) and
   // update DURING a turn; the keyed/interval refresh above only seeds values.

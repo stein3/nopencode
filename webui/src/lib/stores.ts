@@ -102,6 +102,10 @@ function makeTabs() {
     },
     open(t: Tab, activate = true) {
       openIds.add(t.id)
+      // Snapshot the current global default when the tab first appears. This
+      // runs for boot restores, sidebar opens, forks and Ctrl+T alike; a later
+      // pick in ANY tab changes `selectedModel` but cannot retarget this tab.
+      seedSessionDefault(t.id, get(selectedModel))
       update((tabs) => {
         const i = tabs.findIndex((x) => x.id === t.id)
         if (i >= 0)
@@ -1190,6 +1194,108 @@ function makeModel() {
 
 export const selectedModel = makeModel()
 
+// ---- per-session DEFAULT model (the global picker, frozen at tab open) ----
+// `selectedModel` is still written by every pick: it is the default for the NEXT
+// new session. It must NOT remain the live fallback for tabs that are already
+// open — otherwise a pick in one pane changes the model of every other pane
+// whose engine has no model to report (or which is still a pending tab).
+// Each tab therefore snapshots the default when it opens; the snapshot is
+// persisted so a reload with a newer global cannot move it either.
+const SESSION_DEFAULTS_KEY = 'opencode.sessionDefaults'
+const SESSION_DEFAULTS_CAP = 200
+
+function loadSessionDefaults(): Record<string, ModelRef> {
+  try {
+    const raw = localStorage.getItem(SESSION_DEFAULTS_KEY)
+    const obj = raw ? JSON.parse(raw) : null
+    if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+      const out: Record<string, ModelRef> = {}
+      for (const [k, v] of Object.entries(obj))
+        if (k && v && typeof v === 'object' && typeof (v as any).providerID === 'string' && typeof (v as any).modelID === 'string')
+          out[k] = v as ModelRef
+      return out
+    }
+  } catch {
+    /* private mode */
+  }
+  return {}
+}
+
+function persistSessionDefaults(all: Record<string, ModelRef>) {
+  try {
+    localStorage.setItem(SESSION_DEFAULTS_KEY, JSON.stringify(all))
+  } catch {
+    /* private mode */
+  }
+}
+
+export const sessionDefaults = writable<Record<string, ModelRef>>(loadSessionDefaults())
+
+export function sessionDefault(sid: string): ModelRef | undefined {
+  if (!sid) return undefined
+  let v: ModelRef | undefined
+  sessionDefaults.subscribe((all) => (v = all[sid]))()
+  return v
+}
+
+function writeSessionDefault(sid: string, model: ModelRef | undefined, overwrite: boolean) {
+  if (!sid || !model) return
+  sessionDefaults.update((all) => {
+    if (!overwrite && all[sid]) return all
+    const next: Record<string, ModelRef> = { ...all, [sid]: model }
+    const keys = Object.keys(next)
+    for (const k of keys.slice(0, Math.max(0, keys.length - SESSION_DEFAULTS_CAP))) delete next[k]
+    persistSessionDefaults(next)
+    return next
+  })
+}
+
+// First time a tab is seen: remember the default AS IT IS THEN. A stored
+// snapshot wins — it was made on an earlier visit for this same session.
+export function seedSessionDefault(sid: string, model: ModelRef | null | undefined) {
+  writeSessionDefault(sid, model ?? undefined, false)
+}
+
+// The engine is authoritative for a session's model. When it reports one,
+// refresh the snapshot too: if it later goes silent, that last known model is
+// a better fallback than whatever the global picker happens to say now.
+export function syncSessionDefault(sid: string, model: ModelRef | undefined) {
+  writeSessionDefault(sid, model, true)
+}
+
+function dropSessionDefault(sid: string) {
+  sessionDefaults.update((all) => {
+    if (!(sid in all)) return all
+    const next = { ...all }
+    delete next[sid]
+    persistSessionDefaults(next)
+    return next
+  })
+}
+
+// A pending-* tab realized into a real session: carry its snapshot across the
+// id swap (call right after tabs.rekey).
+export function rekeySessionDefault(oldId: string, newId: string) {
+  if (!oldId || oldId === newId) return
+  const cur = sessionDefault(oldId)
+  if (!cur) return
+  writeSessionDefault(newId, cur, true)
+  dropSessionDefault(oldId)
+}
+
+// Called by both model pickers on mount. The FIRST usable model is a true
+// default and applies to tabs already open; later explicit picks only move
+// `selectedModel` for future sessions and never touch an existing snapshot.
+export function ensureDefaultModel(providers: { id: string; models?: Record<string, any> }[]) {
+  if (get(selectedModel)) return
+  const def = preferredDefaultModel(providers)
+  if (!def) return
+  selectedModel.save(def)
+  let ids: string[] = []
+  tabs.subscribe((all) => (ids = all.map((t) => t.id)))()
+  for (const id of ids) seedSessionDefault(id, def)
+}
+
 // ---- per-session agent pick (composer "agent for new messages") ----
 // Scoped to ONE session on purpose: a pick must never leak into other tabs or
 // new sessions. Keyed by tab/session id; a missing key = Auto = omit the
@@ -1440,13 +1546,14 @@ export function refFromEngine(
 }
 
 // Precedence for the NEXT prompt: this device's explicit pick > the engine's
-// session model (any client's last prompt) > the global picker. Every send
-// path goes through this so they can't drift apart.
+// session model (any client's last prompt) > the model this tab snapshotted
+// when it opened > the global picker (only for a tab with no snapshot).
+// Every send path goes through this so they can't drift apart.
 export function effectiveSessionModel(
   sid: string,
   global: ModelRef | null | undefined,
 ): ModelRef | undefined {
-  return sessionModel(sid) ?? sessionSynced(sid) ?? global ?? undefined
+  return sessionModel(sid) ?? sessionSynced(sid) ?? sessionDefault(sid) ?? global ?? undefined
 }
 
 // ---- recently used models (persisted, most recent first) ----

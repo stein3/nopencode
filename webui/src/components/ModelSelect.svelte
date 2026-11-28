@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { oc } from '../lib/api'
-  import { selectedModel, sessionModels, sessionSyncedModels, setSessionModel, setSessionVariant, preferredDefaultModel, extractVariants, type VariantMap } from '../lib/stores'
+  import { selectedModel, sessionModels, sessionSyncedModels, sessionDefaults, setSessionModel, setSessionVariant, ensureDefaultModel, extractVariants, type VariantMap } from '../lib/stores'
 
   // Compact native-select model picker for the new-session empty state.
   // Reads the same precedence chain as ComposerModelPicker (this session's
@@ -15,13 +15,10 @@
   onMount(async () => {
     providers = await oc.providers().catch(() => [])
     variantMap = extractVariants(providers)
-    if (!$selectedModel && providers.length) {
-      const def = preferredDefaultModel(providers)
-      if (def) selectedModel.save(def)
-    }
+    ensureDefaultModel(providers)
   })
 
-  $: eff = (sid ? $sessionModels[sid] ?? $sessionSyncedModels[sid] : undefined) ?? $selectedModel
+  $: eff = (sid ? $sessionModels[sid] ?? $sessionSyncedModels[sid] ?? $sessionDefaults[sid] : undefined) ?? $selectedModel
   $: value = eff ? `${eff.providerID}/${eff.modelID}` : ''
   $: modelKey = eff ? `${eff.providerID}/${eff.modelID}` : ''
   $: variants = modelKey ? variantMap[modelKey] ?? [] : []

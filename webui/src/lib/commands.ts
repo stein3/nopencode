@@ -12,6 +12,9 @@ import {
   showTimestamps,
   selectedModel,
   effectiveSessionModel,
+  setSessionSynced,
+  syncSessionDefault,
+  refFromEngine,
   modelPickerOpen,
   renameTarget,
   settingsOpen,
@@ -358,6 +361,13 @@ registry.builtins = [
         const s = await oc.forkSession(sid)
         // engine titles the fork itself ("… (fork #N)") — don't append again
         tabs.open({ id: s.id, title: s.title ?? 'forked session', messages: [], live: true })
+        // a fork inherits its parent's model on the engine; don't let the tab
+        // fall back to the global default just because no openLive runs here
+        const forked = refFromEngine(s.model)
+        if (forked) {
+          setSessionSynced(s.id, forked)
+          syncSessionDefault(s.id, forked)
+        }
         refetchNow(s.id)
         toast('session forked')
       } catch (e: any) {

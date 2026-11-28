@@ -7,7 +7,7 @@
   import QuestionBanner from './components/QuestionBanner.svelte'
   import Footer from './components/Footer.svelte'
   import { hist, oc } from './lib/api'
-  import { tabs, permissions, sidebarOpen, selectedModel, paletteOpen, infoOpen, toggleInfo, mcpOpen, toggleMcp, toastMsg, patchMetrics, clearSessionUnread, loadOpenTabs, rekeySessionAgent, rekeySessionModel, rekeySessionVariant, modelPickerOpen, syncEngineRetryFromStatus, theme, markSessionListDirty, setSessionSynced, refFromEngine, drawer, openDrawer, closeDrawer, toggleDrawer, toggleDrawerLast, setDrawerTab, type Tab } from './lib/stores'
+  import { tabs, permissions, sidebarOpen, selectedModel, paletteOpen, infoOpen, toggleInfo, mcpOpen, toggleMcp, toastMsg, patchMetrics, clearSessionUnread, loadOpenTabs, rekeySessionAgent, rekeySessionModel, rekeySessionVariant, rekeySessionDefault, modelPickerOpen, syncEngineRetryFromStatus, theme, markSessionListDirty, setSessionSynced, syncSessionDefault, effectiveSessionModel, refFromEngine, drawer, openDrawer, closeDrawer, toggleDrawer, toggleDrawerLast, setDrawerTab, type Tab } from './lib/stores'
   import CommandPalette from './components/CommandPalette.svelte'
   import CommandDialog from './components/CommandDialog.svelte'
   import RenameDialog from './components/RenameDialog.svelte'
@@ -183,7 +183,14 @@
       // unlike the old session.model → selectedModel echo, hydration can't
       // clobber a fresh pick (the "model didn't stick" bug). `s === null` is a
       // failed fetch, not "the session has no model" — leave the cache alone.
-      if (s) setSessionSynced(id, refFromEngine(s.model))
+      // Also refresh the per-session default: if this engine later stops
+      // reporting a model, the last known one is a better fallback than the
+      // global picker, which may have moved on in another tab.
+      if (s) {
+        const engineRef = refFromEngine(s.model)
+        setSessionSynced(id, engineRef)
+        if (engineRef) syncSessionDefault(id, engineRef)
+      }
       // workspace (pi): the engine's cwd is authoritative for opened tabs
       if (s?.cwd) tabs.patch(id, { cwd: s.cwd })
     } catch {
@@ -253,9 +260,9 @@
     const t = tabs.snapshot(tabId)
     if (!t) throw new Error('tab closed')
     if (!t.pending) return tabId
-    // born with the picker's model — otherwise the session inherits the engine
+    // born with THIS tab's model — otherwise the session inherits the engine
     // config default and the first turn ignores the dropdown selection
-    const m = $selectedModel
+    const m = effectiveSessionModel(tabId, $selectedModel)
     const s = await oc.createSession(undefined, m ?? undefined, t.cwd)
     // prefer the created session's own workspace: pi honors the picker's cwd,
     // the opencode engine can't pin one, so its `directory` is the truth and
@@ -265,6 +272,7 @@
     rekeySessionAgent(tabId, s.id)
     rekeySessionModel(tabId, s.id)
     rekeySessionVariant(tabId, s.id)
+    rekeySessionDefault(tabId, s.id)
     // sidebar won't see the new session until the 60 s poll — bump the dirty
     // signal so it reloads immediately
     markSessionListDirty()

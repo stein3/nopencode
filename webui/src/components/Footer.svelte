@@ -4,6 +4,9 @@
   import { RECENT_PAGE } from '../lib/sse'
   import {
     selectedModel,
+    sessionModels,
+    sessionSyncedModels,
+    sessionDefaults,
     paletteOpen,
     sessionMetrics,
     metricsFromMessages,
@@ -52,13 +55,19 @@
     }
   }
 
-  let limit = 0
+  let provs: any[] = []
   onMount(async () => {
-    const provs = await oc.providers().catch(() => [])
-    const m = $selectedModel
-    const prov = provs.find((p: any) => p.id === m?.providerID)
-    limit = prov?.models?.[m?.modelID ?? '']?.limit?.context ?? 0
+    provs = await oc.providers().catch(() => [])
   })
+  // This pane's model, not the global default: after another tab picks a model
+  // the meter must still describe THIS session's context window. The chain is
+  // spelled out here so Svelte can see every dependency (see stores.ts).
+  $: effModel = $sessionModels[tab.id] ?? $sessionSyncedModels[tab.id] ?? $sessionDefaults[tab.id] ?? $selectedModel
+  let limit = 0
+  $: limit = (() => {
+    if (!effModel) return 0
+    return provs.find((p: any) => p.id === effModel.providerID)?.models?.[effModel.modelID]?.limit?.context ?? 0
+  })()
 
   // current session's own token tally — live SSE tallies land in sessionMetrics
   // and take precedence; the busy-keyed refresh above only seeds the value.

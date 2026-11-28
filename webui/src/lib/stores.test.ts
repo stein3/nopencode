@@ -49,6 +49,15 @@ const {
   variantValidFor,
   sessionVariant,
   setSessionVariant,
+  selectedModel,
+  sessionDefault,
+  seedSessionDefault,
+  syncSessionDefault,
+  rekeySessionDefault,
+  effectiveSessionModel,
+  setSessionModel,
+  setSessionSynced,
+  ensureDefaultModel,
 } = await import('./stores.ts')
 
 // The drawer and Info share the right edge (one at a time), so opening the
@@ -287,6 +296,64 @@ test('variantValidFor lets a level survive only when the new model offers it', (
   assert.equal(variantValidFor(map, 'a/m2', 'high'), false, 'the new model never offered high')
   assert.equal(variantValidFor(map, 'a/m2', undefined), true, 'nothing to carry over')
   assert.equal(variantValidFor(map, 'a/m2', ''), true, 'an explicit default is model-independent')
+})
+
+// ---- per-session model default -------------------------------------------
+// `selectedModel` is the default for NEW tabs, not the live model of tabs that
+// are already open. Each tab snapshots it on open; without that snapshot a
+// pick in any tab rewrote the global and silently switched every other tab
+// whose engine had no model of its own (see model-leak.test.mjs).
+const MODEL_A = { providerID: 'p', modelID: 'a' }
+const MODEL_B = { providerID: 'p', modelID: 'b' }
+const MODEL_C = { providerID: 'p', modelID: 'c' }
+
+test('a session default does not follow later changes to the global picker', () => {
+  selectedModel.save(MODEL_A)
+  seedSessionDefault('ses_default_stable', MODEL_A)
+  assert.equal(effectiveSessionModel('ses_default_stable', MODEL_B)?.modelID, 'a')
+
+  selectedModel.save(MODEL_B) // a pick in some OTHER tab
+  assert.equal(effectiveSessionModel('ses_default_stable', MODEL_B)?.modelID, 'a', 'the old tab keeps its model')
+  // A tab with no snapshot still uses the old live-global behaviour.
+  assert.equal(effectiveSessionModel('ses_default_unseeded', MODEL_B)?.modelID, 'b')
+})
+
+test('model precedence is local pick > engine model > session default > global', () => {
+  seedSessionDefault('ses_default_order', MODEL_A)
+  assert.equal(effectiveSessionModel('ses_default_order', MODEL_B)?.modelID, 'a')
+
+  setSessionSynced('ses_default_order', MODEL_B)
+  assert.equal(effectiveSessionModel('ses_default_order', MODEL_C)?.modelID, 'b', 'engine model wins over the snapshot')
+
+  setSessionModel('ses_default_order', MODEL_C)
+  assert.equal(effectiveSessionModel('ses_default_order', MODEL_B)?.modelID, 'c', 'explicit local pick wins')
+
+  setSessionModel('ses_default_order', undefined)
+  assert.equal(effectiveSessionModel('ses_default_order', MODEL_B)?.modelID, 'b')
+  setSessionSynced('ses_default_order', undefined)
+  assert.equal(effectiveSessionModel('ses_default_order', MODEL_B)?.modelID, 'a', 'snapshot is the last fallback')
+})
+
+test('a pending tab default follows it to the real session and survives reload', () => {
+  seedSessionDefault('pending_default_rekey', MODEL_A)
+  rekeySessionDefault('pending_default_rekey', 'ses_default_rekeyed')
+  assert.equal(sessionDefault('pending_default_rekey'), undefined)
+  assert.equal(sessionDefault('ses_default_rekeyed')?.modelID, 'a')
+  assert.equal(mem.get('opencode.sessionDefaults')?.includes('ses_default_rekeyed'), true, 'persisted, not just in memory')
+
+  syncSessionDefault('ses_default_rekeyed', MODEL_C)
+  assert.equal(sessionDefault('ses_default_rekeyed')?.modelID, 'c', 'an engine-reported model becomes the snapshot')
+})
+
+test('the first known default seeds already-open tabs, later picks do not', () => {
+  selectedModel.save(null)
+  tabs.open({ id: 'ses_default_first', title: 't', messages: [], live: true })
+  ensureDefaultModel([{ id: 'p', models: { first: { id: 'first' } } }] as any)
+  assert.equal(get(selectedModel)?.modelID, 'first')
+  assert.equal(sessionDefault('ses_default_first')?.modelID, 'first', 'initial default applies to open tabs')
+
+  selectedModel.save(MODEL_B) // explicit pick elsewhere
+  assert.equal(sessionDefault('ses_default_first')?.modelID, 'first', 'only the FIRST default seeds them')
 })
 
 test('the thinking store distinguishes a clear from never having picked', () => {
