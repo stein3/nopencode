@@ -27,7 +27,7 @@
   import { installVisualViewportFix } from './lib/visualViewport'
   import { focusMode, initKbdLock, enableFocusMode, disableFocusMode } from './lib/kbdlock'
   import { msgModel } from './lib/util'
-  import { sidePanel, SWIPE_EDGE, SWIPE_DIST } from './lib/sidePanel'
+  import { sidePanel, shouldIgnorePanelSwipe, SWIPE_EDGE, SWIPE_DIST } from './lib/sidePanel'
   import { shortPath } from './lib/fs'
   import { dragWidth } from './lib/resizer'
   import { drawerWidth } from './lib/stores'
@@ -448,22 +448,21 @@
 
   // ---- mobile edge swipes: OPEN the panels ---------------------------------
   // Left edge → sidebar, right edge → info panel. Only horizontal-dominant
-  // drags count, so normal vertical scrolling is untouched. (Close gestures
-  // now live in the per-drawer `sidePanel` action on each panel's root — see
-  // src/lib/sidePanel.ts — so every side drawer, including the newer MCP and
-  // Diff panes, owns its own swipe-to-close.)
+  // drags count, so normal vertical scrolling is untouched. A drag that is
+  // already scrolling the tab strip / a wide code block, driving a canvas or
+  // editor, or involves two fingers is not an edge swipe at all. (Close
+  // gestures live in the per-drawer `sidePanel` action on each panel's root —
+  // see src/lib/sidePanel.ts — and use the same ownership filter.)
   let openTouch: number | null = null
   let openX = 0
   let openY = 0
 
   function edgeSwipeStart(e: TouchEvent) {
+    if (e.touches.length > 1 && openTouch !== null) openTouch = null // second finger joined
     if (openTouch !== null) return // one gesture at a time
     if (!window.matchMedia('(max-width: 900px)').matches) return
+    if (shouldIgnorePanelSwipe(e)) return
     const t = e.changedTouches[0]
-    const el = t.target as Element | null
-    // never hijack drags that belong to form controls or editable text
-    if (el?.closest?.('input, textarea, select') || (el as HTMLElement | null)?.isContentEditable)
-      return
     const fromLeft = t.clientX <= SWIPE_EDGE
     const fromRight = window.innerWidth - t.clientX <= SWIPE_EDGE
     const canOpen = (fromLeft && !$sidebarOpen) || (fromRight && !$infoOpen)
@@ -475,6 +474,10 @@
 
   function edgeSwipeMove(e: TouchEvent) {
     if (openTouch === null) return
+    if (e.touches.length > 1) {
+      openTouch = null // a two-finger gesture can never become an edge swipe
+      return
+    }
     const t = Array.from(e.changedTouches).find((x) => x.identifier === openTouch)
     if (!t) return
     const dx = t.clientX - openX

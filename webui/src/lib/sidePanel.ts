@@ -16,14 +16,53 @@ export interface SidePanelParams {
   dist?: number
 }
 
+// A few px of overflow from a border or rounding is not a horizontal pan:
+// the transcript can be 5px wider than its viewport on a phone and still be
+// an ordinary vertical scroller. Require a range worth a horizontal gesture.
+const HORIZ_SCROLL_MIN = 16
+
 function inHorizScroller(el: Element | null): boolean {
   let n = el as HTMLElement | null
   while (n && n !== document.body) {
-    if (n.scrollWidth > n.clientWidth + 1 && /(auto|scroll)/.test(getComputedStyle(n).overflowX))
+    if (
+      n.scrollWidth > n.clientWidth + HORIZ_SCROLL_MIN &&
+      /(auto|scroll)/.test(getComputedStyle(n).overflowX)
+    )
       return true
     n = n.parentElement
   }
   return false
+}
+
+// `touch-action: none/pan-y` means a widget owns horizontal drags itself
+// (orbit canvas, editor), just like a horizontally scrollable box does.
+function ownedTouchAction(el: Element | null): boolean {
+  let n = el as HTMLElement | null
+  while (n && n !== document.body) {
+    const ta = getComputedStyle(n).touchAction
+    if (ta === 'none' || ta === 'pan-y') return true
+    n = n.parentElement
+  }
+  return false
+}
+
+// Shared filter for BOTH directions of the gesture: if a touch is already
+// driving another horizontal interaction, it must not also open or close a
+// panel. Two fingers are pinch/zoom/two-finger pan regardless of their target.
+// `data-no-edge-swipe` is the explicit opt-out for future widgets whose
+// gesture isn't detectable from scroll geometry.
+export function shouldIgnorePanelSwipe(e: TouchEvent): boolean {
+  if (e.touches.length > 1) return true
+  const el = e.changedTouches[0]?.target as Element | null
+  if (!el) return false
+  if (
+    el.closest(
+      'input, textarea, select, [role="tablist"], [role="tab"], canvas, [data-no-edge-swipe]',
+    ) ||
+    (el as HTMLElement).isContentEditable
+  )
+    return true
+  return inHorizScroller(el) || ownedTouchAction(el)
 }
 
 export const sidePanel: Action<HTMLElement, SidePanelParams> = (node, params) => {
@@ -33,20 +72,16 @@ export const sidePanel: Action<HTMLElement, SidePanelParams> = (node, params) =>
   let startY = 0
 
   function start(e: TouchEvent) {
+    if (e.touches.length > 1) {
+      touch = null // a second finger joining mid-gesture cancels the close swipe
+      return
+    }
     if (touch !== null) return // one gesture at a time
     if (!window.matchMedia('(max-width: 900px)').matches) return
     if (!p.getOpen()) return // only the close gesture lives here; opening is
     // handled at the window level (App.svelte) so it works before mount
+    if (shouldIgnorePanelSwipe(e)) return
     const t = e.changedTouches[0]
-    const el = t.target as Element | null
-    // never hijack drags that belong to form controls, editable text, or
-    // horizontally-scrollable blocks (e.g. code / the monaco diff editor)
-    if (
-      el?.closest?.('input, textarea, select') ||
-      (el as HTMLElement | null)?.isContentEditable ||
-      inHorizScroller(el)
-    )
-      return
     touch = t.identifier
     startX = t.clientX
     startY = t.clientY
@@ -54,6 +89,10 @@ export const sidePanel: Action<HTMLElement, SidePanelParams> = (node, params) =>
 
   function move(e: TouchEvent) {
     if (touch === null) return
+    if (e.touches.length > 1) {
+      touch = null // pinch / two-finger pan, never a one-finger close swipe
+      return
+    }
     const t = Array.from(e.changedTouches).find((x) => x.identifier === touch)
     if (!t) return
     const dx = t.clientX - startX
