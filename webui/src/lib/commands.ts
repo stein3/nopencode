@@ -15,7 +15,7 @@ import {
   setSessionSynced,
   syncSessionDefault,
   refFromEngine,
-  modelPickerOpen,
+  openModelPicker,
   renameTarget,
   settingsOpen,
   pluginsOpen,
@@ -417,7 +417,7 @@ registry.builtins = [
     category: 'Model',
     keybind: 'ctrl+x m',
     run: async () => {
-      modelPickerOpen.set(true)
+      openModelPicker()
     },
   },
   {

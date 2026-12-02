@@ -7,7 +7,7 @@
   import QuestionBanner from './components/QuestionBanner.svelte'
   import Footer from './components/Footer.svelte'
   import { hist, oc } from './lib/api'
-  import { tabs, permissions, sidebarOpen, selectedModel, paletteOpen, infoOpen, toggleInfo, mcpOpen, toggleMcp, toastMsg, patchMetrics, clearSessionUnread, loadOpenTabs, rekeySessionAgent, rekeySessionModel, rekeySessionVariant, rekeySessionDefault, modelPickerOpen, syncEngineRetryFromStatus, theme, markSessionListDirty, setSessionSynced, syncSessionDefault, effectiveSessionModel, refFromEngine, drawer, openDrawer, closeDrawer, toggleDrawer, toggleDrawerLast, setDrawerTab, type Tab } from './lib/stores'
+  import { tabs, permissions, sidebarOpen, selectedModel, paletteOpen, infoOpen, toggleInfo, mcpOpen, toggleMcp, toastMsg, patchMetrics, clearSessionUnread, loadOpenTabs, rekeySessionAgent, rekeySessionModel, rekeySessionVariant, rekeySessionDefault, openModelPicker, syncEngineRetryFromStatus, theme, markSessionListDirty, setSessionSynced, syncSessionDefault, effectiveSessionModel, refFromEngine, drawer, openDrawer, closeDrawer, toggleDrawer, toggleDrawerLast, setDrawerTab, type Tab } from './lib/stores'
   import CommandPalette from './components/CommandPalette.svelte'
   import CommandDialog from './components/CommandDialog.svelte'
   import RenameDialog from './components/RenameDialog.svelte'
@@ -350,7 +350,7 @@
         b: () => toggleInfo(),
         f: () => openDrawer('files'),
         d: () => toggleDrawer('changes'),
-        m: () => modelPickerOpen.set(true),
+        m: openModelPicker,
         a: () => runBuiltin('agents'),
         g: () => runBuiltin('timeline'),
         c: () => runBuiltin('compact'),

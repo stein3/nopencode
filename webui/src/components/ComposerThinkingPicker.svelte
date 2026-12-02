@@ -1,6 +1,6 @@
 <script lang="ts" context="module">
   import { oc } from '../lib/api'
-  import { extractVariants } from '../lib/stores'
+  import { extractVariants, isPendingTab } from '../lib/stores'
 
   // One fetch for all tabs. Fetched once and cached.
   let levelsPromise: Promise<ReturnType<typeof extractVariants>> | null = null
@@ -18,6 +18,9 @@
   // A pick must reach the engine too, so other clients of this session see the
   // same level; a dead engine never blocks the UI (same policy as the model picker).
   function pushSessionModel(sid: string, ref: { providerID: string; modelID: string; variant?: string }) {
+    // A pending tab has no session on the engine yet; realizeSession passes the
+    // pick (variant included) to createSession instead.
+    if (!sid || isPendingTab(sid)) return
     oc.setSessionModel(sid, ref).catch(() => {})
   }
 </script>

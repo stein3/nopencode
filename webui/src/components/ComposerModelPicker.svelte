@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import { oc } from '../lib/api'
-  import { selectedModel, recentModels, recordRecent, ensureDefaultModel, sessionModels, sessionSyncedModels, sessionDefaults, setSessionModel, sessionVariant, setSessionVariant, variantValidFor, modelPickerOpen, extractVariants, type VariantMap } from '../lib/stores'
+  import { selectedModel, recentModels, recordRecent, ensureDefaultModel, sessionModels, sessionSyncedModels, sessionDefaults, setSessionModel, sessionVariant, setSessionVariant, variantValidFor, modelPickerOpen, tabs, isPendingTab, extractVariants, type VariantMap } from '../lib/stores'
   import type { ModelRef } from '../lib/stores'
 
   // Per-session model pick — scoped to THIS pane's tab/session.
@@ -50,8 +50,13 @@
   }
   $: if (open) positionMenu()
 
-  // ctrl+x m chord sets this store — consume it to open the picker
-  modelPickerOpen.subscribe((v) => { if (v) { open = true; modelPickerOpen.set(false) } })
+  // ctrl+x m / the `models` command pulse this store — open ONLY if the active
+  // tab is ours. Inactive panes stay mounted (display:none), and an open menu in
+  // a hidden pane would happily answer arrow keys and Enter with its own sid,
+  // writing a model pick to a session the user is not looking at.
+  modelPickerOpen.subscribe((v) => { if (v && tabs.getActive() === sid) open = true })
+  // ...and a menu must not survive its pane going inactive (tab switch, close).
+  tabs.active.subscribe((id) => { if (id !== sid) open = false })
 
   interface ModelItem {
     pid: string
@@ -146,7 +151,10 @@
     recordRecent(ref)
     selectedModel.save(ref)
     setSessionModel(sid, ref)
-    if (sid) oc.setSessionModel(sid, ref).catch(() => {})
+    // A pending tab has no engine session to tell yet — realizeSession hands the
+    // pick to createSession, so the session is born with it. POSTing to
+    // /session/pending-*/model just produced a swallowed 404.
+    if (sid && !isPendingTab(sid)) oc.setSessionModel(sid, ref).catch(() => {})
     open = false
   }
 
@@ -194,7 +202,9 @@
   }
 
   function onKeydown(e: KeyboardEvent) {
-    if (!open) return
+    // Belt on top of braces: this listener is on `window`, so a menu that is
+    // open in a pane which is NOT active must not consume the keystroke.
+    if (!open || tabs.getActive() !== sid) return
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()

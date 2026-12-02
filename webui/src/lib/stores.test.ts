@@ -57,6 +57,9 @@ const {
   effectiveSessionModel,
   setSessionModel,
   setSessionSynced,
+  openModelPicker,
+  modelPickerOpen,
+  isPendingTab,
   ensureDefaultModel,
 } = await import('./stores.ts')
 
@@ -368,4 +371,27 @@ test('the thinking store distinguishes a clear from never having picked', () => 
   setSessionVariant('ses_think_b', 'low')
   setSessionVariant('ses_think_b', undefined)
   assert.equal(sessionVariant('ses_think_b'), undefined)
+})
+
+// The ctrl+x m chord is a PULSE aimed at ONE pane, not a latch. Every open tab
+// renders a pane and therefore subscribes a ComposerModelPicker; a latched
+// `true` (or an unscoped consumer) opened all of them, and since each picker
+// also owns a window capture-phase keydown listener, one Enter committed the
+// pick to every open session — the "model changed on the session I had open
+// before, not the new one" bug. The picker's scoping to tabs.getActive() is
+// pinned in e2e/embedded/model-chord.test.mjs; this pins the store contract it
+// depends on: exactly one true, and nothing left for a late subscriber.
+test('openModelPicker pulses once and leaves nothing to latch', () => {
+  const seen: boolean[] = []
+  const un = modelPickerOpen.subscribe((v) => seen.push(v))
+  openModelPicker()
+  assert.deepEqual(seen, [false, true, false], 'one pulse, then cleared')
+  const late: boolean[] = []
+  const un2 = modelPickerOpen.subscribe((v) => late.push(v))
+  assert.deepEqual(late, [false], 'a pane mounted after the chord does not open late')
+  un()
+  un2()
+  assert.equal(isPendingTab('pending-ab12cd34'), true, 'pending tabs are not engine sessions')
+  assert.equal(isPendingTab('ses_ab12cd34'), false)
+  assert.equal(isPendingTab(''), false, 'empty is not pending, it is just no session')
 })

@@ -44,6 +44,13 @@ export interface Tab {
   prefill?: string
 }
 
+// A tab that has no engine session yet: ctrl+t makes a `pending-*` tab and the
+// session is created on the first send (App.realizeSession). Nothing keyed by a
+// pending id is a real session id, so never hit /session/{id}/* with one.
+export function isPendingTab(id?: string | null): boolean {
+  return !!id && id.startsWith('pending-')
+}
+
 // ---- open-tab persistence (issue #1) --------------------------------------
 // Restores the previously-open session tabs (order + active) after a reload.
 // pending-* tabs are deliberately excluded (not engine sessions yet); the
@@ -857,7 +864,21 @@ export const subExpanded = (() => {
 })()
 
 // ---- externally-triggered model picker ----
+// A PULSE aimed at ONE pane, not a latch. Every open tab renders its own pane
+// and therefore its own ComposerModelPicker (sid = tab id); the old boolean was
+// consumed by all of them, so every menu opened at once, and because each
+// picker also installs a window capture-phase keydown listener — stopPropagation
+// there does NOT stop the sibling listeners on the same target — one keyboard
+// selection committed the pick to every open session
+// (e2e/embedded/model-chord.test.mjs). Consumers open only when the ACTIVE tab
+// is theirs; openModelPicker() clears the flag itself so a pane mounted after
+// the chord can never pick the pulse up late.
 export const modelPickerOpen = writable(false)
+
+export function openModelPicker() {
+  modelPickerOpen.set(true)
+  modelPickerOpen.set(false)
+}
 
 // ---- settings page (gear button in the sidebar) ----
 export const settingsOpen = writable(false)
